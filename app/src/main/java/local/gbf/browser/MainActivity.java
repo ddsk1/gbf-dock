@@ -49,7 +49,8 @@ public final class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("browser", MODE_PRIVATE);
-        if (cache == null) cache = new AssetCache(new File(getCacheDir(), "cdn-v1"));
+        if (cache == null) cache = new AssetCache(new File(getCacheDir(), "cdn-v1"),
+                AssetCache.Capacity.fromMiB(prefs.getInt("cacheMiB", 256)));
         links = new QuickLinks(this, prefs);
         buildScreen();
         newTab(null);
@@ -479,6 +480,7 @@ public final class MainActivity extends Activity {
                 counts.append(' ').append(s.name()).append('=').append(cache.count(s));
             out.println(prefix + "GBFCache enabled=" + caching() + " game=" + current.client.onGamePage()
                     + " pulls=" + pages.refreshCount() + " midLoad=" + pages.refreshesDuringLoad()
+                    + " cacheMiB=" + cache.capacity().mib
                     + " shortcuts=" + (bar.activeRow() == bar.links)
                     + " requests=" + cache.subresources + " assets=" + cache.assets
                     + " en=" + cache.english + " jp=" + cache.japanese + " otherCdn=" + cache.otherCdn
@@ -496,8 +498,10 @@ public final class MainActivity extends Activity {
         STORAGE.execute(() -> {
             String size;
             try {
-                size = String.format(Locale.ROOT, "%.2f MiB / %d MiB",
-                        cache.disk.size() / 1048576.0, AssetCache.CAPACITY / 1048576);
+                long used = cache.disk.size();
+                AssetCache.Capacity cap = cache.capacity();
+                size = String.format(Locale.ROOT, "%.2f MiB / %s  (%.1f%%)",
+                        used / (double) AssetCache.MIB, cap.label(), 100.0 * used / cap.bytes());
             } catch (IOException e) { size = "暂时无法读取"; }
             String info = "磁盘用量    " + size
                     + "\n\n本次运行 · 素材请求 " + cache.assets
@@ -520,11 +524,37 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this)
                         .setTitle(caching() ? "素材缓存已开启" : "素材缓存已暂停")
                         .setMessage(info)
-                        .setNeutralButton("设置", (d, w) -> settings())
+                        .setNeutralButton("调容量", (d, w) -> chooseCapacity())
                         .setNegativeButton("清理", (d, w) -> confirmClear())
                         .setPositiveButton("完成", null).show();
             });
         });
+    }
+
+    void chooseCapacity() {
+        AssetCache.Capacity[] choices = AssetCache.Capacity.values();
+        String[] labels = new String[choices.length];
+        for (int i = 0; i < labels.length; i++) labels[i] = choices[i].label();
+        new AlertDialog.Builder(this).setTitle("素材缓存上限")
+                .setSingleChoiceItems(labels, cache.capacity().ordinal(), null)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("应用", (dialog, which) -> {
+                    int index = ((AlertDialog) dialog).getListView().getCheckedItemPosition();
+                    if (index < 0 || index >= choices.length) return;
+                    AssetCache.Capacity next = choices[index];
+                    if (next.mib < cache.capacity().mib) {
+                        new AlertDialog.Builder(this).setTitle("降低上限到 " + next.label() + "？")
+                                .setMessage("如果用量超过新上限，会优先移除最久未使用的素材。登录数据和快捷页会保留。")
+                                .setNegativeButton("取消", null)
+                                .setPositiveButton("降低上限", (d, w) -> setCapacity(next)).show();
+                    } else setCapacity(next);
+                }).show();
+    }
+
+    private void setCapacity(AssetCache.Capacity next) {
+        cache.resize(next);
+        prefs.edit().putInt("cacheMiB", next.mib).apply();
+        showStats();
     }
 
     private void confirmClear() {
@@ -557,8 +587,9 @@ public final class MainActivity extends Activity {
                                 prefs.edit().putBoolean("pullRefresh", value).apply();
                             }
                         })
+                .setNegativeButton("缓存容量", (d, w) -> chooseCapacity())
                 .setNeutralButton("关于", (d, w) -> new AlertDialog.Builder(this)
-                        .setTitle(getString(R.string.app_name) + "  0.3.1")
+                        .setTitle(getString(R.string.app_name) + "  0.3.2")
                         .setMessage("非官方浏览器，独立登录。不会读取 SkyLeap 的数据。"
                             + "\n\n游戏页到顶后下拉，圆环变亮时松手刷新。左右滑动底栏可切换五个快捷位置，长按可自定义。"
                             + "\n\n本应用采用 OkHttp、Okio 和 Kotlin 标准库。许可见 APK 内 assets 目录。")

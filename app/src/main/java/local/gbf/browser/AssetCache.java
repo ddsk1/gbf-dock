@@ -19,7 +19,18 @@ import okio.Okio;
 
 /** One client and one disk journal for the process. No cookies or redirects. */
 final class AssetCache {
-    static final long CAPACITY = 256L * 1024 * 1024;
+    static final long MIB = 1024L * 1024;
+    enum Capacity {
+        SMALL(256), MEDIUM(512), LARGE(1024), XL(2048), XXL(4096);
+        final int mib;
+        Capacity(int mib) { this.mib = mib; }
+        long bytes() { return mib * MIB; }
+        String label() { return mib >= 1024 ? (mib / 1024) + " GiB" : mib + " MiB"; }
+        static Capacity fromMiB(int value) {
+            for (Capacity item : values()) if (item.mib == value) return item;
+            return SMALL;
+        }
+    }
     final Cache disk;
     private final OkHttpClient client;
     final AtomicInteger local = new AtomicInteger();
@@ -40,8 +51,20 @@ final class AssetCache {
     void skip(AssetPolicy.Skip reason) { skipped.incrementAndGet(reason.ordinal()); }
     int count(AssetPolicy.Skip reason) { return skipped.get(reason.ordinal()); }
 
-    AssetCache(File directory) {
-        disk = new Cache(directory, CAPACITY);
+    Capacity capacity() {
+        return Capacity.fromMiB((int) (disk.maxSize() / MIB));
+    }
+
+    void resize(Capacity size) {
+        // OkHttp 4.12 exposes resizing only on the underlying synchronized DiskLruCache.
+        // Keep the journal and all in-flight readers open. Recheck this adapter on upgrade.
+        disk.getCache$okhttp().setMaxSize(size.bytes());
+    }
+
+    AssetCache(File directory) { this(directory, Capacity.SMALL); }
+
+    AssetCache(File directory, Capacity capacity) {
+        disk = new Cache(directory, capacity.bytes());
         client = new OkHttpClient.Builder()
                 .cache(disk)
                 .connectTimeout(5, TimeUnit.SECONDS)

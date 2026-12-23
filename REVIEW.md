@@ -1,5 +1,11 @@
 # GBF Dock 验证与排查
 
+## 0.3.2 缓存容量
+
+124 项缓存检查与 13 项 Robolectric 测试通过。检查覆盖五档容量、4 GiB 的整数范围、无效配置回退、保留进行中的读取、扩容前后占用不变、重开后命中、选择后应用以及缩容确认。
+
+可在「素材缓存 → 调容量」切换上限。复测时先记录原用量，切换到 1 GiB，观察分母和用量百分比变化。退出并重新打开应用，确认上限及已有素材仍在。缩容会触发后台淘汰，短时间内用量可能超过新上限。
+
 ## 0.3.1 加载期间下拉刷新
 
 移除等待页面加载完成或 12 秒超时的限制。WebView 暂未接收触摸时，手势容器也可直接跟踪下拉。保留游戏页顶部、单指方向、距离和松手判断。加载进度仅用于计数，不参与判断是否允许刷新。
@@ -57,6 +63,6 @@ $cdn = 'https://prd-game-a-granbluefantasy.akamaized.net'
 ## 实现边界
 
 - [AssetPolicy](app/src/main/java/local/gbf/browser/AssetPolicy.java) 限制资源域名、路径、请求类型和响应类型。不同语言或查询版本分别缓存，不跨语言替换同名文件。
-- [AssetCache](app/src/main/java/local/gbf/browser/AssetCache.java) 使用 256 MiB 的 OkHttp 磁盘缓存。图片检查包含长度与格式特征，不包含完整解码及 GPU 渲染。单图检查上限为 4 MiB，缓冲预算为 16 MiB。非图片流若中途断网可能仍需刷新。
+- [AssetCache](app/src/main/java/local/gbf/browser/AssetCache.java) 使用可调容量的 OkHttp 磁盘缓存。在线调整封装于 `resize`，使用固定版本 OkHttp 4.12.0 的内部磁盘缓存接口。升级依赖时需重新验证该接口。图片检查包含长度与格式特征，不包含完整解码及 GPU 渲染。单图检查上限为 4 MiB，缓冲预算为 16 MiB。非图片流若中途断网可能仍需刷新。
 - [PullRefreshLayout](app/src/main/java/local/gbf/browser/PullRefreshLayout.java) 只在手势从游戏主页面顶部开始时拦截下拉。网页内部滚动区域与 WebView 的滚动状态可能不同。
 - [SwipeBar](app/src/main/java/local/gbf/browser/SwipeBar.java) 使用两个原生按钮行和位移动画，静止时隐藏非活动按钮行。

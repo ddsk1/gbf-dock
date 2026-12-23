@@ -122,8 +122,25 @@ public final class CacheTest {
             check(body != null && requests.get() == 1, "single cold download");
             check(body.equals(read(cache, first)) && requests.get() == 1 && cache.local.get() == 1,
                     "warm read needs no network");
+            check(cache.disk.maxSize() == 256L * 1024 * 1024, "default capacity");
+            check(AssetCache.Capacity.fromMiB(-1) == AssetCache.Capacity.SMALL, "invalid preference");
+            check(AssetCache.Capacity.XXL.bytes() == 4294967296L, "4 GiB has no integer overflow");
+            long before = cache.disk.size();
+            Cache journal = cache.disk;
+            try (Response inFlight = cache.open(first)) {
+                for (AssetCache.Capacity c : AssetCache.Capacity.values()) {
+                    cache.resize(c);
+                    check(cache.disk == journal && cache.disk.maxSize() == c.bytes()
+                            && cache.capacity() == c, "live size " + c.label());
+                }
+                check(inFlight != null && Arrays.equals(inFlight.body().bytes(), PNG),
+                        "resize preserves in-flight readers");
+            }
+            cache.resize(AssetCache.Capacity.LARGE);
+            check(cache.disk.size() == before && requests.get() == 1, "no allocation or redownload");
             cache.disk.close();
-            cache = new AssetCache(dir);
+            cache = new AssetCache(dir, AssetCache.Capacity.fromMiB(1024));
+            check(cache.disk.maxSize() == 1073741824L, "restored limit at startup");
             check(body.equals(read(cache, first)) && requests.get() == 1, "restart");
             Request second = first.newBuilder().url(root + "/assets/a.png?v=2").build();
             check(read(cache, second) != null && requests.get() == 2, "version reload");

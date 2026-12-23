@@ -401,6 +401,35 @@ public class BrowserTest {
         }
     }
 
+    @Test public void capacityPickerPersistsOnlyAfterApplyingAndConfirmsReduction() {
+        try (ActivityController<MainActivity> activity =
+                     Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = activity.get();
+            SharedPreferences prefs = a.getSharedPreferences("browser", 0);
+            a.chooseCapacity();
+            android.app.AlertDialog picker = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals(5, picker.getListView().getCount());
+            assertEquals("1 GiB", picker.getListView().getItemAtPosition(2));
+            picker.getListView().setItemChecked(2, true);
+            assertFalse(prefs.contains("cacheMiB"));
+            picker.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(1024, prefs.getInt("cacheMiB", -1));
+            a.chooseCapacity();
+            picker = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals(2, picker.getListView().getCheckedItemPosition());
+            picker.getListView().setItemChecked(0, true);
+            picker.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(1024, prefs.getInt("cacheMiB", -1));
+            android.app.AlertDialog warning = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals("降低上限", warning.getButton(android.app.AlertDialog.BUTTON_POSITIVE).getText());
+            warning.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(256, prefs.getInt("cacheMiB", -1));
+        }
+    }
+
     @Test public void doNotStoreLoginUrls() {
         assertTrue(GameClient.isLoginSite("https://connect.mobage.jp/"));
         assertTrue(GameClient.isLoginSite("https://ssl.sp.mbga.jp/"));

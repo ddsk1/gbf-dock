@@ -272,7 +272,7 @@ public class BrowserTest {
         touch(a.pages, end, 320, 120 + distance);
     }
 
-    @Test public void pullOnlyReloadsAtTopAndOnceUntilFinished() {
+    @Test public void pullOnlyReloadsAtTopAndOncePerGesture() {
         try (ActivityController<MainActivity> activity =
                      Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity a = activity.get();
@@ -302,9 +302,43 @@ public class BrowserTest {
             assertEquals(0, web.getScrollY());
             assertEquals(View.VISIBLE, web.getVisibility());
             pull(a, 550, MotionEvent.ACTION_UP);
-            pull(a, 550, MotionEvent.ACTION_UP);
             assertEquals(1, shadowOf(web).getReloadInvocations());
             a.current.client.onPageFinished(web, AssetPolicy.HOME);
+            pull(a, 550, MotionEvent.ACTION_UP);
+            assertEquals(2, shadowOf(web).getReloadInvocations());
+        }
+    }
+
+    @Test public void newPullReloadsWhilePreviousNavigationIsStillLoading() {
+        try (ActivityController<MainActivity> activity =
+                     Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = activity.get();
+            a.navigate(AssetPolicy.HOME);
+            attachTouchSurface(a);
+            WebView web = a.current.web;
+            // No onPageFinished, clock advance or animation completion between gestures.
+            for (int i = 1; i <= 3; i++) {
+                a.current.client.onPageStarted(web, AssetPolicy.HOME, null);
+                a.updateProgress(25);
+                pull(a, 550, MotionEvent.ACTION_UP);
+                assertEquals(i, shadowOf(web).getReloadInvocations());
+                assertEquals(i, a.pages.refreshCount());
+            }
+            pull(a, 550, MotionEvent.ACTION_CANCEL);
+            assertEquals(3, shadowOf(web).getReloadInvocations());
+        }
+    }
+
+    @Test public void loadingPageCanRefreshBeforeRendererAcceptsInput() {
+        try (ActivityController<MainActivity> activity =
+                     Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = activity.get();
+            a.navigate(AssetPolicy.HOME);
+            WebView web = a.current.web;
+            // Exercise the parent's own touch path without a consuming child.
+            a.pages.removeView(web);
+            measure(a.pages, 900, 1800);
+            pull(a, 550, MotionEvent.ACTION_UP);
             pull(a, 550, MotionEvent.ACTION_UP);
             assertEquals(2, shadowOf(web).getReloadInvocations());
         }

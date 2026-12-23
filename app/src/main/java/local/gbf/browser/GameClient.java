@@ -66,7 +66,6 @@ final class GameClient extends WebViewClient {
 
     @Override public void onPageFinished(WebView view, String url) {
         committed(view);
-        activity.pages.finished(view);
     }
 
     @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -82,10 +81,7 @@ final class GameClient extends WebViewClient {
 
     @Override public void onReceivedError(WebView view, WebResourceRequest request,
                                            WebResourceError error) {
-        if (request.isForMainFrame()) {
-            activity.pages.finished(view);
-            activity.hint("页面加载失败，请检查网络后刷新");
-        }
+        if (request.isForMainFrame()) activity.hint("页面加载失败，请检查网络后刷新");
         else if (asset(request)) cache.webError.incrementAndGet();
     }
 

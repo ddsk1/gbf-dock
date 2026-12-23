@@ -229,7 +229,6 @@ public final class MainActivity extends Activity {
             }
         }
         tabs.remove(index);
-        pages.finished(tab.web);
         pages.removeView(tab.web);
         // Defer destruction until the WebChromeClient callback has returned.
         pages.post(tab.web::destroy);
@@ -479,7 +478,8 @@ public final class MainActivity extends Activity {
             for (AssetPolicy.Skip s : AssetPolicy.Skip.values())
                 counts.append(' ').append(s.name()).append('=').append(cache.count(s));
             out.println(prefix + "GBFCache enabled=" + caching() + " game=" + current.client.onGamePage()
-                    + " pulls=" + pages.refreshCount() + " shortcuts=" + (bar.activeRow() == bar.links)
+                    + " pulls=" + pages.refreshCount() + " midLoad=" + pages.refreshesDuringLoad()
+                    + " shortcuts=" + (bar.activeRow() == bar.links)
                     + " requests=" + cache.subresources + " assets=" + cache.assets
                     + " en=" + cache.english + " jp=" + cache.japanese + " otherCdn=" + cache.otherCdn
                     + " local=" + cache.local + " validated=" + cache.revalidated
@@ -558,7 +558,7 @@ public final class MainActivity extends Activity {
                             }
                         })
                 .setNeutralButton("关于", (d, w) -> new AlertDialog.Builder(this)
-                        .setTitle(getString(R.string.app_name) + "  0.3.0")
+                        .setTitle(getString(R.string.app_name) + "  0.3.1")
                         .setMessage("非官方浏览器，独立登录。不会读取 SkyLeap 的数据。"
                             + "\n\n游戏页到顶后下拉，圆环变亮时松手刷新。左右滑动底栏可切换五个快捷位置，长按可自定义。"
                             + "\n\n本应用采用 OkHttp、Okio 和 Kotlin 标准库。许可见 APK 内 assets 目录。")

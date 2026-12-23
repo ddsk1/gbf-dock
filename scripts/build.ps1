@@ -63,7 +63,7 @@ Invoke-BuildTool "$Tools\zipalign.exe" @('-p','-f','4',"$work\app.apk","$work\al
 # Sign with a persistent personal test key. Keep key material out of the source archive.
 $ks = "$root\.keys\gbf-cache.p12"
 $secret = "$root\.keys\pass.dpapi"
-$apk = "$root\build\GBF-Dock-0.3.0.apk"
+$apk = "$root\build\GBF-Dock-0.3.1.apk"
 $signer = "$Tools\lib\apksigner.jar"
 if (!(Test-Path -LiteralPath $secret)) {
     if (Test-Path -LiteralPath $ks) { throw 'Signing key exists without its saved password.' }

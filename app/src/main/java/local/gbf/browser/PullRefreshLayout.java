@@ -18,10 +18,9 @@ final class PullRefreshLayout extends FrameLayout {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float startX, startY, fraction;
     private boolean dragging;
-    private int refreshes;
-    private WebView target, loading;
+    private int refreshes, duringLoad;
+    private WebView target;
     private ValueAnimator returnAnimation;
-    private final Runnable clearLoading = () -> loading = null;
 
     PullRefreshLayout(Context context, Supplier<WebView> current) {
         super(context);
@@ -34,17 +33,11 @@ final class PullRefreshLayout extends FrameLayout {
     }
 
     int refreshCount() { return refreshes; }
+    int refreshesDuringLoad() { return duringLoad; }
 
     private boolean atTop() {
         return target != null && target == current.get() && target.getScrollY() <= 0
                 && !target.canScrollVertically(-1);
-    }
-
-    void finished(WebView web) {
-        if (loading == web) {
-            removeCallbacks(clearLoading);
-            loading = null;
-        }
     }
 
     void reset() {
@@ -56,11 +49,15 @@ final class PullRefreshLayout extends FrameLayout {
     }
 
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+        return trackGesture(event);
+    }
+
+    private boolean trackGesture(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 reset();
                 target = current.get();
-                if (target == loading || !atTop()) target = null;
+                if (!atTop()) target = null;
                 startX = event.getX();
                 startY = event.getY();
                 break;
@@ -92,8 +89,13 @@ final class PullRefreshLayout extends FrameLayout {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-        if (!dragging) return false;
         int action = event.getActionMasked();
+        // A loading WebView may decline DOWN. Keep tracking even without a child touch target.
+        if (!dragging) {
+            if (target == null) return false;
+            if (action != MotionEvent.ACTION_DOWN) trackGesture(event);
+            return true;
+        }
         float dy = event.getY() - startY;
         if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1 || !atTop()
                 || Math.abs(event.getX() - startX) > Math.max(slop, dy)) {
@@ -102,9 +104,8 @@ final class PullRefreshLayout extends FrameLayout {
             update(dy);
             if (action == MotionEvent.ACTION_UP) {
                 if (fraction >= 1) {
-                    loading = target;
-                    removeCallbacks(clearLoading);
-                    postDelayed(clearLoading, 12000);
+                    // Progress is diagnostic only. Every new pull can restart a pending load.
+                    if (target.getProgress() < 100) duringLoad++;
                     refreshes++;
                     target.reload();
                 }
@@ -150,7 +151,6 @@ final class PullRefreshLayout extends FrameLayout {
 
     @Override protected void onDetachedFromWindow() {
         reset();
-        finished(loading);
         super.onDetachedFromWindow();
     }
 }

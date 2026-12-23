@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>窗口自检</title>
+<style>
+body{background:#0b1829;color:#e5edf8;font:16px/1.6 sans-serif;margin:44px 24px}
+small{color:#77dbd4;letter-spacing:2px} h1{font-size:24px}p{color:#adc1db}
+button{background:#77dbd4;color:#0c2533;border:0;border-radius:14px;font:bold 16px sans-serif;width:100%;padding:16px;margin-top:16px}
+</style>
+<small>GBF CACHE</small>
+<h1 id="title">登录窗口自检</h1>
+<p id="status">仅使用内置测试页，不访问游戏或账号。打开后，请在子窗口点「回传并关闭」。</p>
+<button id="action">打开测试窗口</button>
+<script>
+const heading = document.querySelector('#title'), statusText = document.querySelector('#status');
+const action = document.querySelector('#action');
+if (location.pathname === '/child') {
+    heading.textContent = '子窗口已打开';
+    statusText.textContent = window.opener ? '已找到原页面，可以回传结果。' : '未找到原页面。';
+    action.textContent = '回传并关闭';
+    action.onclick = () => {
+        if (window.opener) window.opener.postMessage('window-check', location.origin);
+        window.close();
+    };
+} else {
+    let child;
+    window.addEventListener('message', event => {
+        if (event.origin === location.origin && event.source === child && event.data === 'window-check') {
+            heading.textContent = '自检通过';
+            statusText.textContent = '原页面已收到子窗口的消息。此测试不验证账号登录状态。';
+            action.textContent = '重新测试';
+        }
+    });
+    action.onclick = () => {
+        heading.textContent = '等待子窗口回传';
+        child = window.open('/child', '_blank');
+        if (!child) heading.textContent = '未能打开窗口';
+    };
+}
+</script>
+</html>

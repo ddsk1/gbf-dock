@@ -1,0 +1,8 @@
+GBF Dock 0.3.0
+Copyright 2026 GBF Dock contributors
+Licensed under the Apache License, Version 2.0.
+Independent, unofficial Android WebView client. No game assets or SkyLeap code included.
+Libraries distributed under Apache License 2.0 (Apache-2.0.txt)
+OkHttp 4.12.0 and Okio 3.6.0, Copyright Square, Inc.
+Kotlin standard library 1.9.10 and annotations 13.0, Copyright JetBrains s.r.o.
+OkHttp public suffix list attribution is included at okhttp3/internal/publicsuffix/NOTICE.

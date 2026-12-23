@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GBF Dock</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#77DBD4</item>
+        <item name="android:statusBarColor">#101D30</item>
+        <item name="android:navigationBarColor">#101D30</item>
+        <item name="android:windowBackground">#101D30</item>
+    </style>
+</resources>

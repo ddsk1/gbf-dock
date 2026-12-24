@@ -309,6 +309,74 @@ public class BrowserTest {
         }
     }
 
+    @Test public void onePullScrollsToTopThenRefreshesWithoutLiftingFinger() {
+        try (ActivityController<MainActivity> activity =
+                     Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = activity.get();
+            a.navigate(AssetPolicy.HOME);
+            WebView web = a.current.web;
+            attachTouchSurface(a);
+            View child = a.pages.getChildAt(a.pages.getChildCount() - 1);
+            java.util.List<Integer> events = new java.util.ArrayList<>();
+            child.setOnTouchListener((v, e) -> {
+                events.add(e.getActionMasked());
+                if (e.getActionMasked() == MotionEvent.ACTION_MOVE) web.scrollTo(0, 0);
+                return true;
+            });
+            web.scrollTo(0, 155);
+            touch(a.pages, MotionEvent.ACTION_DOWN, 320, 100);
+            touch(a.pages, MotionEvent.ACTION_MOVE, 320, 300);
+            assertEquals(0, web.getScrollY());
+            touch(a.pages, MotionEvent.ACTION_MOVE, 320, 740);
+            assertEquals(0, shadowOf(web).getReloadInvocations());
+            touch(a.pages, MotionEvent.ACTION_UP, 320, 750);
+            assertEquals(1, shadowOf(web).getReloadInvocations());
+            assertEquals(java.util.Arrays.asList(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE,
+                    MotionEvent.ACTION_CANCEL), events);
+        }
+    }
+
+    @Test public void distanceSpentScrollingDoesNotArmRefresh() {
+        try (ActivityController<MainActivity> activity =
+                     Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = activity.get();
+            a.navigate(AssetPolicy.HOME);
+            attachTouchSurface(a);
+            WebView web = a.current.web;
+            web.scrollTo(0, 515);
+            touch(a.pages, MotionEvent.ACTION_DOWN, 300, 120);
+            touch(a.pages, MotionEvent.ACTION_MOVE, 300, 640);
+            web.scrollTo(0, 0);
+            touch(a.pages, MotionEvent.ACTION_MOVE, 300, 660);
+            touch(a.pages, MotionEvent.ACTION_UP, 300, 665);
+            assertEquals(0, shadowOf(web).getReloadInvocations());
+        }
+    }
+
+    @Test public void firstPullWorksWhenChildClaimsGestureOrTopArrivesAtRelease() {
+        try (ActivityController<MainActivity> activity =
+                     Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = activity.get();
+            a.navigate(AssetPolicy.HOME);
+            attachTouchSurface(a);
+            View child = a.pages.getChildAt(a.pages.getChildCount() - 1);
+            child.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            });
+            WebView web = a.current.web;
+            pull(a, 550, MotionEvent.ACTION_UP);
+            assertEquals(1, shadowOf(web).getReloadInvocations());
+            web.scrollTo(0, 1);
+            touch(a.pages, MotionEvent.ACTION_DOWN, 300, 120);
+            touch(a.pages, MotionEvent.ACTION_MOVE, 300, 500);
+            web.scrollTo(0, 0);
+            touch(a.pages, MotionEvent.ACTION_UP, 300, 670);
+            assertEquals(2, shadowOf(web).getReloadInvocations());
+        }
+    }
+
     @Test public void newPullReloadsWhilePreviousNavigationIsStillLoading() {
         try (ActivityController<MainActivity> activity =
                      Robolectric.buildActivity(MainActivity.class).setup()) {

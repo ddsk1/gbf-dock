@@ -11,14 +11,14 @@ import android.webkit.WebView;
 import android.widget.FrameLayout;
 import java.util.function.Supplier;
 
-/** Intercept only a single-finger downward gesture that started at the top of a game document. */
+/** Let a single downward gesture scroll to the top and continue into a refresh. */
 final class PullRefreshLayout extends FrameLayout {
     private final Supplier<WebView> current;
     private final float dp, slop, distance;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float startX, startY, fraction;
     private boolean dragging;
-    private int refreshes, duringLoad;
+    private int refreshes, duringLoad, afterScroll, startScroll;
     private WebView target;
     private ValueAnimator returnAnimation;
 
@@ -35,10 +35,7 @@ final class PullRefreshLayout extends FrameLayout {
     int refreshCount() { return refreshes; }
     int refreshesDuringLoad() { return duringLoad; }
 
-    private boolean atTop() {
-        return target != null && target == current.get() && target.getScrollY() <= 0
-                && !target.canScrollVertically(-1);
-    }
+    int refreshesAfterScroll() { return afterScroll; }
 
     void reset() {
         if (returnAnimation != null) returnAnimation.cancel();
@@ -48,37 +45,66 @@ final class PullRefreshLayout extends FrameLayout {
         invalidate();
     }
 
-    @Override public boolean onInterceptTouchEvent(MotionEvent event) {
-        return trackGesture(event);
-    }
-
-    private boolean trackGesture(MotionEvent event) {
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                reset();
-                target = current.get();
-                if (!atTop()) target = null;
+    // A child can claim a scroll with requestDisallowInterceptTouchEvent. Observe dispatch
+    // without interrupting the scroll, then cancel the child exactly once on handoff.
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            reset();
+            target = current.get();
+            if (target != null) {
                 startX = event.getX();
                 startY = event.getY();
-                break;
-            case MotionEvent.ACTION_MOVE:
-                if (target == null) break;
-                float dx = Math.abs(event.getX() - startX), dy = event.getY() - startY;
-                if (Math.max(dx, Math.abs(dy)) <= slop) break;
-                if (!atTop() || dy < 1.5f * dx || dy <= slop || event.getPointerCount() != 1) {
-                    target = null;
-                    break;
-                }
-                dragging = true;
-                update(dy);
-                return true;
-            case MotionEvent.ACTION_POINTER_DOWN:
-            case MotionEvent.ACTION_CANCEL:
-            case MotionEvent.ACTION_UP:
-                target = null;
-                break;
+                startScroll = Math.max(0, target.getScrollY());
+            }
+            // Keep receiving moves even while a loading renderer declines the down event.
+            return super.dispatchTouchEvent(event) || target != null;
         }
-        return false;
+        if (target == null) return super.dispatchTouchEvent(event);
+
+        float dx = Math.abs(event.getX() - startX);
+        float dy = event.getY() - startY;
+        boolean wrongAxis = Math.max(dx, Math.abs(dy)) > slop && dy < 1.5f * dx;
+        if (event.getPointerCount() != 1 || (action != MotionEvent.ACTION_MOVE
+                && action != MotionEvent.ACTION_UP) || current.get() != target || wrongAxis) {
+            if (dragging) {
+                release();
+                return true;
+            }
+            target = null;
+            return super.dispatchTouchEvent(event);
+        }
+
+        // WebView scroll offsets and pointer coordinates are both in physical pixels.
+        // Only movement beyond the initial distance to the top counts as a pull.
+        float excess = dy - startScroll;
+        boolean top = target.getScrollY() <= 0 && !target.canScrollVertically(-1);
+        if (!dragging) {
+            if (!top || excess <= slop || (action == MotionEvent.ACTION_UP && excess < slop + distance)) {
+                if (action == MotionEvent.ACTION_UP) target = null;
+                return super.dispatchTouchEvent(event) || target != null;
+            }
+            MotionEvent cancel = MotionEvent.obtain(event);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            try { super.dispatchTouchEvent(cancel); } finally { cancel.recycle(); }
+            dragging = true;
+        } else if (!top) {
+            release();
+            return true;
+        }
+
+        update(excess);
+        if (action == MotionEvent.ACTION_UP) {
+            if (fraction >= 1) {
+                // Progress is diagnostic only. Every new pull can restart a pending load.
+                if (target.getProgress() < 100) duringLoad++;
+                if (startScroll > 0) afterScroll++;
+                refreshes++;
+                target.reload();
+            }
+            release();
+        }
+        return true;
     }
 
     private void update(float dy) {
@@ -86,33 +112,6 @@ final class PullRefreshLayout extends FrameLayout {
         if (fraction < 1 && next >= 1) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         fraction = next;
         invalidate();
-    }
-
-    @Override public boolean onTouchEvent(MotionEvent event) {
-        int action = event.getActionMasked();
-        // A loading WebView may decline DOWN. Keep tracking even without a child touch target.
-        if (!dragging) {
-            if (target == null) return false;
-            if (action != MotionEvent.ACTION_DOWN) trackGesture(event);
-            return true;
-        }
-        float dy = event.getY() - startY;
-        if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1 || !atTop()
-                || Math.abs(event.getX() - startX) > Math.max(slop, dy)) {
-            release();
-        } else if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
-            update(dy);
-            if (action == MotionEvent.ACTION_UP) {
-                if (fraction >= 1) {
-                    // Progress is diagnostic only. Every new pull can restart a pending load.
-                    if (target.getProgress() < 100) duringLoad++;
-                    refreshes++;
-                    target.reload();
-                }
-                release();
-            }
-        }
-        return true;
     }
 
     private void release() {

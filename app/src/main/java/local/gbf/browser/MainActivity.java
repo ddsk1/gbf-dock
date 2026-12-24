@@ -480,6 +480,7 @@ public final class MainActivity extends Activity {
                 counts.append(' ').append(s.name()).append('=').append(cache.count(s));
             out.println(prefix + "GBFCache enabled=" + caching() + " game=" + current.client.onGamePage()
                     + " pulls=" + pages.refreshCount() + " midLoad=" + pages.refreshesDuringLoad()
+                    + " afterScroll=" + pages.refreshesAfterScroll() + " scrollY=" + current.web.getScrollY()
                     + " cacheMiB=" + cache.capacity().mib
                     + " shortcuts=" + (bar.activeRow() == bar.links)
                     + " requests=" + cache.subresources + " assets=" + cache.assets
@@ -589,7 +590,7 @@ public final class MainActivity extends Activity {
                         })
                 .setNegativeButton("缓存容量", (d, w) -> chooseCapacity())
                 .setNeutralButton("关于", (d, w) -> new AlertDialog.Builder(this)
-                        .setTitle(getString(R.string.app_name) + "  0.3.2")
+                        .setTitle(getString(R.string.app_name) + "  0.3.3")
                         .setMessage("非官方浏览器，独立登录。不会读取 SkyLeap 的数据。"
                             + "\n\n游戏页到顶后下拉，圆环变亮时松手刷新。左右滑动底栏可切换五个快捷位置，长按可自定义。"
                             + "\n\n本应用采用 OkHttp、Okio 和 Kotlin 标准库。许可见 APK 内 assets 目录。")

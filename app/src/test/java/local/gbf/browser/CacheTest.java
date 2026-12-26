@@ -91,11 +91,32 @@ public final class CacheTest {
         server.createContext("/", e -> {
             requests.incrementAndGet();
             String path = e.getRequestURI().getPath();
+            if (path.contains("parallel")) {
+                try { Thread.sleep(250); }
+                catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+            }
             e.getResponseHeaders().set("Cache-Control", path.contains("stale") ? "max-age=0"
                     : path.contains("private") ? "private, max-age=3600"
                     : path.contains("deny") ? "no-store" : "public, max-age=3600");
             e.getResponseHeaders().set("Content-Type", path.contains("error") ? "text/html" : "image/png");
             e.getResponseHeaders().set("ETag", "\"test\"");
+            // The CDN often sends validators but no explicit lifetime, and can answer
+            // If-None-Match with another 200 carrying the same validator.
+            if (path.contains("cdn")) {
+                e.getResponseHeaders().remove("Cache-Control");
+                e.getResponseHeaders().set("Last-Modified", "Thu, 01 Jan 2015 00:00:00 GMT");
+                if (path.contains("expired"))
+                    e.getResponseHeaders().set("Expires", "Thu, 01 Jan 2015 00:00:00 GMT");
+                if (path.contains("pragma")) e.getResponseHeaders().set("Pragma", "no-cache");
+                if (path.contains("aged")) e.getResponseHeaders().set("Age", "3601");
+                if (path.contains("no-validator")) {
+                    e.getResponseHeaders().remove("Last-Modified");
+                    e.getResponseHeaders().remove("ETag");
+                }
+                if (path.contains("short")) e.getResponseHeaders().set("Cache-Control", "max-age=60");
+                if (path.contains("no-cache")) e.getResponseHeaders().set("Cache-Control", "no-cache");
+                if (path.contains("script")) e.getResponseHeaders().set("Content-Type", "application/javascript");
+            }
             e.getResponseHeaders().set("Access-Control-Allow-Origin",
                     path.contains("cors") ? "https://example.org" : ORIGIN);
             if (path.contains("cookie")) e.getResponseHeaders().set("Set-Cookie", "sid=test");
@@ -103,7 +124,7 @@ public final class CacheTest {
             byte[] data = path.contains("broken") ? Arrays.copyOf(PNG, PNG.length-4)
                     : path.contains("html") ? "<html>try later</html>".getBytes("UTF-8")
                     : path.contains("big") ? new byte[4*1024*1024+1] : PNG;
-            if ("\"test\"".equals(e.getRequestHeaders().getFirst("If-None-Match")))
+            if (!path.contains("cdn") && "\"test\"".equals(e.getRequestHeaders().getFirst("If-None-Match")))
                 e.sendResponseHeaders(304,-1);
             else {
                 e.sendResponseHeaders(path.contains("redirect") ? 302 : 200,
@@ -120,7 +141,7 @@ public final class CacheTest {
             Request first = request(ASSET + "?v=1").newBuilder().url(root + "/assets/a.png?v=1").build();
             String body = read(cache, first);
             check(body != null && requests.get() == 1, "single cold download");
-            check(body.equals(read(cache, first)) && requests.get() == 1 && cache.local.get() == 1,
+            check(body.equals(read(cache, first)) && requests.get() == 1 && cache.images.hits.get() == 1,
                     "warm read needs no network");
             check(cache.disk.maxSize() == 256L * 1024 * 1024, "default capacity");
             check(AssetCache.Capacity.fromMiB(-1) == AssetCache.Capacity.SMALL, "invalid preference");
@@ -144,7 +165,7 @@ public final class CacheTest {
             check(body.equals(read(cache, first)) && requests.get() == 1, "restart");
             Request second = first.newBuilder().url(root + "/assets/a.png?v=2").build();
             check(read(cache, second) != null && requests.get() == 2, "version reload");
-            cache.disk.evictAll();
+            cache.clear();
             check(cache.disk.size() == 0, "clear");
             check(body.equals(read(cache, first)) && requests.get() == 3, "fetch after clear");
             Request stale = first.newBuilder().url(root + "/assets/stale.png").build();
@@ -178,6 +199,70 @@ public final class CacheTest {
             try (Response r = cache.open(second)) {
                 check(r != null && cache.disk.writeSuccessCount() == 2, "committed before delivery");
             }
+            Request cdn = first.newBuilder().url(root + "/assets_en/cdn.png?v=1").build();
+            n = requests.get();
+            check(body.equals(read(cache, cdn)) && cache.defaultLifetime.get() == 1,
+                    "CDN response without explicit lifetime");
+            cache.disk.close();
+            cache = new AssetCache(dir);
+            check(body.equals(read(cache, cdn)) && requests.get() == n+1 && cache.local.get() == 1,
+                    "reuse image with query and no expiry after process restart");
+            Request empty = cdn.newBuilder().url(root + "/assets_en/cdn.png?").build();
+            check(body.equals(read(cache, empty)) && body.equals(read(cache, empty))
+                    && requests.get() == n+2, "empty query is independently reusable");
+            check(body.equals(read(cache, cdn.newBuilder().url(root + "/assets_en/cdn.png?v=2").build()))
+                    && requests.get() == n+3, "a new version still downloads");
+            check(body.equals(read(cache, cdn.newBuilder().header("Cache-Control", "max-age=0").build()))
+                    && cache.conditional.get() == 1 && cache.sameTag.get() == 1
+                    && cache.queryDownloads.get() == 3 && requests.get() == n+4,
+                    "explicit recheck can return same-tag 200");
+            check(body.equals(read(cache, cdn.newBuilder().header("Cache-Control", "no-cache").build()))
+                    && requests.get() == n+5, "hard reload still downloads");
+            for (String kind : Arrays.asList("cdn-expired","cdn-pragma","cdn-aged","cdn-no-validator",
+                    "cdn-no-cache","stale")) {
+                Request verify = cdn.newBuilder().url(root + "/assets_en/" + kind + ".png?v=1").build();
+                n = requests.get();
+                check(body.equals(read(cache, verify)) && body.equals(read(cache, verify))
+                        && requests.get() == n+2, "respect validator and freshness rules: " + kind);
+            }
+            Request script = cdn.newBuilder().url(root + "/assets_en/cdn-script.js?v=1").build();
+            n = requests.get();
+            check(body.equals(read(cache, script)) && body.equals(read(cache, script))
+                    && requests.get() == n+2, "do not extend freshness of scripts");
+            Request shortLife = cdn.newBuilder().url(root + "/assets_en/cdn-short.png?v=1").build();
+            try (Response cached = cache.open(cdn); Response shortResponse = cache.open(shortLife)) {
+                check(cached != null && cached.cacheControl().maxAgeSeconds() == 3600,
+                        "bounded one-hour fallback");
+                check(shortResponse != null && shortResponse.cacheControl().maxAgeSeconds() == 60,
+                        "do not extend server max-age");
+            }
+            cache.clear();
+            final AssetCache active = cache;
+            Request parallel = first.newBuilder().url(root + "/assets/parallel.png").build();
+            n = requests.get();
+            java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(8);
+            try {
+                java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(8);
+                java.util.List<java.util.concurrent.Future<String>> reads = new java.util.ArrayList<>();
+                for (int i=0; i<8; i++) reads.add(workers.submit(() -> {
+                    start.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    return read(active,parallel);
+                }));
+                for (java.util.concurrent.Future<String> f : reads)
+                    check(body.equals(f.get(5,java.util.concurrent.TimeUnit.SECONDS)), "independent reader");
+                check(requests.get()==n+1 && cache.images.joined.get()>0,"one download across readers");
+            } finally { workers.shutdownNow(); }
+            check(body.equals(read(cache,parallel)), "promote hot image");
+            cache.images.reset(true,false);
+            check(cache.images.bytes()==0,"background releases RAM");
+            cache.images.resume(cache).run();
+            int hits = cache.images.hits.get();
+            check(cache.images.warmed.get()==1 && body.equals(read(cache,parallel))
+                    && cache.images.hits.get()==hits+1 && requests.get()==n+1,"disk-only warmup");
+            cache.images.reset(true,false);
+            cache.disk.evictAll();
+            cache.images.resume(cache).run();
+            check(cache.images.bytes()==0 && requests.get()==n+1,"warm miss never downloads");
             System.out.println("Loopback: cold 1, warm +0, restart +0, version +1, clear +1, 304 OK");
         } finally {
             server.stop(0);
@@ -196,8 +281,10 @@ public final class CacheTest {
                     byte[] bytes = response.body().bytes();
                     check(bytes.length > 0 && (i == 0 || Arrays.equals(data, bytes)), "bytes");
                     data = bytes;
-                    System.out.printf("CDN %s %s %d bytes, network=%d disk=%d revalidated=%d%n",
-                            r.url().encodedPath(), response.body().contentType(), data.length,
+                    String query = r.url().encodedQuery();
+                    System.out.printf("CDN %s query=%s %s %d bytes, network=%d disk=%d revalidated=%d%n",
+                            r.url().encodedPath(), query == null ? "none" : query.isEmpty() ? "empty" : "version",
+                            response.body().contentType(), data.length,
                             cache.network.get(), cache.local.get(), cache.revalidated.get());
                 }
             }

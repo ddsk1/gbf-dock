@@ -76,7 +76,7 @@ public class BrowserTest {
                 client.enabled = false;
                 assertNull(client.shouldInterceptRequest(null, input));
                 assertEquals(1, session.network.get());
-                assertEquals(1, session.local.get());
+                assertEquals(1, session.local.get()+session.images.hits.get());
                 assertEquals(0, session.fallback.get());
             } finally {
                 session.disk.delete();
@@ -106,6 +106,22 @@ public class BrowserTest {
                 session.disk.delete();
                 Files.deleteIfExists(session.disk.directory().toPath());
             }
+        }
+    }
+
+    @Test public void newDocumentResetsAssetTimingWithoutRecordingUrls() {
+        try (ActivityController<MainActivity> activity =
+                     Robolectric.buildActivity(MainActivity.class).setup()) {
+            GameClient client = activity.get().current.client;
+            WebView web = activity.get().current.web;
+            client.onPageStarted(web, AssetPolicy.HOME, null);
+            client.shouldInterceptRequest(web, resource(AssetPolicy.HOME + "assets/a.png?token=private"));
+            client.onPageCommitVisible(web, AssetPolicy.HOME);
+            client.onPageFinished(web, AssetPolicy.HOME);
+            assertFalse(client.timing().contains("=-1"));
+            assertFalse(client.timing().contains("private"));
+            client.onPageStarted(web, AssetPolicy.HOME, null);
+            assertEquals(" firstAssetMs=-1 commitMs=-1 finishMs=-1 lastAssetMs=-1", client.timing());
         }
     }
 

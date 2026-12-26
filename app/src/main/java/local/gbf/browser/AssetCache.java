@@ -6,6 +6,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.Cache;
 import okhttp3.OkHttpClient;
@@ -32,6 +33,7 @@ final class AssetCache {
         }
     }
     final Cache disk;
+    final ImagePool images = new ImagePool();
     private final OkHttpClient client;
     final AtomicInteger local = new AtomicInteger();
     final AtomicInteger revalidated = new AtomicInteger();
@@ -44,6 +46,9 @@ final class AssetCache {
     final AtomicInteger invalid = new AtomicInteger(), io = new AtomicInteger();
     final AtomicInteger rejected = new AtomicInteger(), bypass = new AtomicInteger();
     final AtomicInteger refresh = new AtomicInteger();
+    final AtomicInteger conditional = new AtomicInteger(), sameTag = new AtomicInteger();
+    final AtomicInteger queryDownloads = new AtomicInteger(), defaultLifetime = new AtomicInteger();
+    final AtomicLong localNs = new AtomicLong(), remoteNs = new AtomicLong();
     private final AtomicIntegerArray skipped = new AtomicIntegerArray(AssetPolicy.Skip.values().length);
     private static final int LIMIT = 4 * 1024 * 1024;
     private final Semaphore available = new Semaphore(4 * LIMIT);
@@ -90,6 +95,11 @@ final class AssetCache {
                             response.close();
                             throw e;
                         } finally { available.release(cost(response)); }
+                        if (AssetPolicy.needsImageLifetime(response)) {
+                            response = response.newBuilder()
+                                    .header("Cache-Control", AssetPolicy.IMAGE_TTL.toString()).build();
+                            defaultLifetime.incrementAndGet();
+                        }
                     }
                     // Some CDN responses reflect the origin without specifying Vary.
                     return response.newBuilder().addHeader("Vary", "Origin").build();
@@ -159,7 +169,9 @@ final class AssetCache {
         int bytes = cost(r);
         try {
             ResponseBody body = r.body();
-            validate(body);
+            // The network interceptor already validated a 200 before disk admission.
+            // Still drain through OkHttp to commit the cache write before delivery.
+            if (r.networkResponse() == null || r.networkResponse().code() != 200) validate(body);
             ForwardingSource held = new ForwardingSource(body.source()) {
                 private boolean closed;
                 @Override public synchronized void close() throws IOException {
@@ -168,7 +180,9 @@ final class AssetCache {
                     try { super.close(); } finally { available.release(bytes); }
                 }
             };
-            return r.newBuilder().body(ResponseBody.create(Okio.buffer(held), body.contentType(),
+            BufferedSource ready = Okio.buffer(held);
+            if (ready.request(LIMIT + 1L)) throw new Bypass();
+            return r.newBuilder().body(ResponseBody.create(ready, body.contentType(),
                     body.contentLength())).build();
         } catch (IOException | RuntimeException e) {
             available.release(bytes);
@@ -179,20 +193,68 @@ final class AssetCache {
     // On success the caller owns the stream. A bad old entry gets one fresh request.
     Response open(Request request) {
         if (request.cacheControl().noCache() || request.cacheControl().maxAgeSeconds() == 0)
+        {
             refresh.incrementAndGet();
+            images.invalidate(request);
+            try { return open(request,true); }
+            finally { images.invalidate(request); }
+        }
+        if (request.url().encodedPath().matches(".*[.](png|jpe?g|webp|gif|avif)"))
+            return images.load(request, () -> open(request,true));
         return open(request, true);
     }
 
+    Response diskOnly(Request q) {
+        String policy = q.header("Cache-Control");
+        Request probe = q.newBuilder().header("Cache-Control",
+                policy == null ? "only-if-cached" : policy+", only-if-cached").build();
+        Response r = null;
+        try {
+            r = client.newCall(probe).execute();
+            if (AssetPolicy.usable(r) && isImage(r) && r.header("Content-Encoding")==null)
+                return completeImage(r);
+        } catch (IOException | RuntimeException ignored) {
+            // A foreground read can repair a damaged entry.
+        }
+        if (r != null) r.close();
+        return null;
+    }
+
+    void clear() throws IOException {
+        images.clear();
+        try { disk.evictAll(); } finally { images.clear(); }
+    }
+
+    // Count successful opens, never record URLs, validator values or request headers.
+    // Timings stop at stream hand-off. Only images have been fully buffered at this point.
+    private void record(Response response, long elapsedNs) {
+        Response net = response.networkResponse();
+        if (net == null) {
+            local.incrementAndGet();
+            localNs.addAndGet(elapsedNs);
+            return;
+        }
+        remoteNs.addAndGet(elapsedNs);
+        if (net.code() == 304) {
+            revalidated.incrementAndGet();
+            return;
+        }
+        network.incrementAndGet();
+        String tag = net.request().header("If-None-Match");
+        if (tag != null || net.request().header("If-Modified-Since") != null)
+            conditional.incrementAndGet();
+        if (tag != null && tag.equals(net.header("ETag"))) sameTag.incrementAndGet();
+        if (net.request().url().encodedQuery() != null) queryDownloads.incrementAndGet();
+    }
+
     private Response open(Request request, boolean repair) {
+        long started = System.nanoTime();
         Response response = null;
         try {
             response = client.newCall(request).execute();
             if (AssetPolicy.usable(response) && response.header("Content-Encoding") == null) {
                 if (isImage(response)) response = completeImage(response);
-                if (response.networkResponse() == null) local.incrementAndGet();
-                else if (response.cacheResponse() != null
-                        && response.networkResponse().code() == 304) revalidated.incrementAndGet();
-                else network.incrementAndGet();
+                record(response, System.nanoTime() - started);
                 return response;
             }
             rejected.incrementAndGet();

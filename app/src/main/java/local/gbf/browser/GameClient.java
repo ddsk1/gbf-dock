@@ -11,6 +11,7 @@ import android.webkit.WebViewClient;
 import java.io.IOException;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
@@ -23,6 +24,8 @@ final class GameClient extends WebViewClient {
     private volatile boolean game;
     volatile boolean enabled;
     volatile boolean diagnostic;
+    private final AtomicLong firstAsset = new AtomicLong(-1);
+    private volatile long started = -1, commitMs = -1, finishMs = -1, lastAssetMs = -1;
     static final String CHECK = "https://window-check.invalid/";
 
     GameClient(MainActivity activity, AssetCache cache, boolean enabled) {
@@ -46,6 +49,9 @@ final class GameClient extends WebViewClient {
     boolean onGamePage() { return game; }
 
     @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+        started = android.os.SystemClock.elapsedRealtime();
+        firstAsset.set(-1);
+        commitMs = finishMs = lastAssetMs = -1;
         syncPage(url);
         activity.showAddress(view, url);
     }
@@ -58,13 +64,27 @@ final class GameClient extends WebViewClient {
         activity.showAddress(view, current);
     }
 
-    @Override public void onPageCommitVisible(WebView view, String url) { committed(view); }
+    private long sinceStart() {
+        long start = started;
+        return start < 0 ? -1 : android.os.SystemClock.elapsedRealtime() - start;
+    }
+
+    String timing() {
+        return " firstAssetMs=" + firstAsset + " commitMs=" + commitMs + " finishMs=" + finishMs
+                + " lastAssetMs=" + lastAssetMs;
+    }
+
+    @Override public void onPageCommitVisible(WebView view, String url) {
+        commitMs = sinceStart();
+        committed(view);
+    }
 
     @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
         if (url != null && url.equals(view.getUrl())) committed(view);
     }
 
     @Override public void onPageFinished(WebView view, String url) {
+        finishMs = sinceStart();
         committed(view);
     }
 
@@ -113,6 +133,11 @@ final class GameClient extends WebViewClient {
             return null;
         }
         cache.assets.incrementAndGet();
+        long elapsed = sinceStart();
+        if (elapsed >= 0) {
+            firstAsset.compareAndSet(-1, elapsed);
+            lastAssetMs = elapsed;
+        }
         if (path.startsWith("/assets_en/")) cache.english.incrementAndGet();
         else if (path.startsWith("/assets_jp/")) cache.japanese.incrementAndGet();
         if (!game) {

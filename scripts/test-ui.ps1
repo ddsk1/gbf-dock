@@ -40,7 +40,7 @@ $classpath = @(foreach ($entry in Get-Content -LiteralPath "$PSScriptRoot\ui-dep
 android_merged_manifest=$source/app/src/main/AndroidManifest.xml
 android_merged_resources=$source/app/src/main/res
 android_merged_assets=$source/app/src/main/assets
-android_resource_apk=$source/build/GBF-Dock-0.3.3.apk
+android_resource_apk=$source/build/GBF-Dock-0.3.5.apk
 android_custom_package=local.gbf.browser
 "@ | Set-Content -Encoding Ascii "$suite\com\android\tools\test_config.properties"
 $cp = "$suite;$work\classes;$Deps\*;$Platform\android.jar;" + ($classpath -join ';')

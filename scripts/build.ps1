@@ -42,7 +42,7 @@ $main = "$root\app\src\main"
 $source = "$main\java\local\gbf\browser"
 $tests = "$root\app\src\test\java\local\gbf\browser"
 Invoke-BuildTool "$bin\javac.exe" @('-encoding','UTF-8','-cp',$cp,'-d',"$work\tests",
-    "$source\AssetPolicy.java","$source\AssetCache.java","$tests\CacheTest.java")
+    "$source\AssetPolicy.java","$source\AssetCache.java","$source\ImagePool.java","$tests\CacheTest.java")
 Invoke-BuildTool "$bin\java.exe" (@('-cp',"$work\tests;$cp",'local.gbf.browser.CacheTest') + $Live)
 
 Invoke-BuildTool "$Tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$work\res.zip")
@@ -63,7 +63,7 @@ Invoke-BuildTool "$Tools\zipalign.exe" @('-p','-f','4',"$work\app.apk","$work\al
 # Sign with a persistent personal test key. Keep key material out of the source archive.
 $ks = "$root\.keys\gbf-cache.p12"
 $secret = "$root\.keys\pass.dpapi"
-$apk = "$root\build\GBF-Dock-0.3.3.apk"
+$apk = "$root\build\GBF-Dock-0.3.5.apk"
 $signer = "$Tools\lib\apksigner.jar"
 if (!(Test-Path -LiteralPath $secret)) {
     if (Test-Path -LiteralPath $ks) { throw 'Signing key exists without its saved password.' }

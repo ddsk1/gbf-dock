@@ -24,6 +24,8 @@ final class AssetPolicy {
             "(?:(?:v|ver|version|t|_)=)?[0-9a-fA-F._-]{1,64}");
     private static final Pattern VERSION_DIR = Pattern.compile(ROOT + "[0-9]{8,}/.+");
     private static final Pattern RESOURCE_ROOT = Pattern.compile(ROOT);
+    static final CacheControl IMAGE_TTL =
+            new CacheControl.Builder().maxAge(1, TimeUnit.HOURS).build();
     static boolean resourcePath(String path) {
         return path != null && RESOURCE_ROOT.matcher(path).lookingAt();
     }
@@ -96,8 +98,18 @@ final class AssetPolicy {
         if (refresh) b.cacheControl(new CacheControl.Builder().noCache().build());
         else if (recheck) b.cacheControl(new CacheControl.Builder().maxAge(0, TimeUnit.SECONDS).build());
         else if (!VERSION_DIR.matcher(u.encodedPath()).matches())
-            b.cacheControl(new CacheControl.Builder().maxAge(1, TimeUnit.HOURS).build());
+            b.cacheControl(IMAGE_TTL);
         return b.build();
+    }
+
+    // OkHttp 4.12 skips Last-Modified heuristics on URLs with a query (even "?").
+    // A request max-age only caps freshness. Supply a lifetime on the validated 200
+    // itself, keeping the exact URL, validators and any server policy intact.
+    static boolean needsImageLifetime(Response r) {
+        return r.request().url().encodedQuery() != null
+                && r.header("Cache-Control") == null && r.header("Pragma") == null
+                && r.header("Expires") == null
+                && (r.header("ETag") != null || r.header("Last-Modified") != null);
     }
 
     static boolean usable(Response r) {

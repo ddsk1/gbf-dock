@@ -485,12 +485,18 @@ public final class MainActivity extends Activity {
                     + " shortcuts=" + (bar.activeRow() == bar.links)
                     + " requests=" + cache.subresources + " assets=" + cache.assets
                     + " en=" + cache.english + " jp=" + cache.japanese + " otherCdn=" + cache.otherCdn
+                    + " ram=" + cache.images.hits + " merged=" + cache.images.joined + " warmed=" + cache.images.warmed
                     + " local=" + cache.local + " validated=" + cache.revalidated
                     + " network=" + cache.network + " reload=" + cache.refresh
                     + " writes=" + cache.disk.writeSuccessCount() + " aborts=" + cache.disk.writeAbortCount()
                     + " fallback=" + cache.fallback + " io=" + cache.io + " damaged=" + cache.invalid
                     + " rejected=" + cache.rejected + " limit=" + cache.bypass
-                    + " webError=" + cache.webError + " webHttp=" + cache.webHttp + counts);
+                    + " webError=" + cache.webError + " webHttp=" + cache.webHttp + counts
+                    + " conditional200=" + cache.conditional + " sameTag=" + cache.sameTag
+                    + " query200=" + cache.queryDownloads + " defaultLifetime=" + cache.defaultLifetime
+                    + " localSumMs=" + cache.localNs.get() / 1000000
+                    + " remoteSumMs=" + cache.remoteNs.get() / 1000000
+                    + current.client.timing());
         }
         super.dump(prefix, fd, out, args);
     }
@@ -508,8 +514,11 @@ public final class MainActivity extends Activity {
                     + "\n\n本次运行 · 素材请求 " + cache.assets
                     + "\n其中 assets_en " + cache.english + "　assets_jp " + cache.japanese
                     + "\n写盘成功 " + cache.disk.writeSuccessCount() + "　中止 " + cache.disk.writeAbortCount()
-                    + "\n本地命中 " + cache.local + "　确认未变 " + cache.revalidated
+                    + "\n内存命中 " + cache.images.hits + "　合并 " + cache.images.joined + "　预热 " + cache.images.warmed
+                    + "\n内存 " + cache.images.bytes()/1048576 + " / " + cache.images.budget/1048576 + " MiB"
+                    + "\n磁盘命中 " + cache.local + "　确认未变 " + cache.revalidated
                     + "\n网络加载 " + cache.network + "　回退 " + cache.fallback
+                    + "\n其中验证后重传 " + cache.conditional + "　ETag 未变 " + cache.sameTag
                     + "\n\n跳过原因"
                     + "\n非游戏页 " + cache.count(AssetPolicy.Skip.PAGE) + "　域名 " + cache.count(AssetPolicy.Skip.HOST)
                     + "\n路径或版本 " + cache.count(AssetPolicy.Skip.PATH) + "　来源 " + cache.count(AssetPolicy.Skip.SOURCE)
@@ -564,7 +573,7 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清理", (d, w) -> STORAGE.execute(() -> {
                     try {
-                        cache.disk.evictAll();
+                        cache.clear();
                         runOnUiThread(() -> hint("已清理素材缓存"));
                     } catch (IOException e) {
                         runOnUiThread(() -> hint("清理失败，请稍后重试"));
@@ -581,6 +590,7 @@ public final class MainActivity extends Activity {
                             if (i == 0) {
                                 prefs.edit().putBoolean("cache", value).apply();
                                 for (BrowserTab tab : tabs) tab.client.enabled = value;
+                                cache.images.reset(!value,true);
                             } else if (i == 1) {
                                 prefs.edit().putBoolean("thirdParty", value).apply();
                                 for (BrowserTab tab : tabs) tab.updateCookies();
@@ -590,7 +600,7 @@ public final class MainActivity extends Activity {
                         })
                 .setNegativeButton("缓存容量", (d, w) -> chooseCapacity())
                 .setNeutralButton("关于", (d, w) -> new AlertDialog.Builder(this)
-                        .setTitle(getString(R.string.app_name) + "  0.3.3")
+                        .setTitle(getString(R.string.app_name) + "  0.3.5")
                         .setMessage("非官方浏览器，独立登录。不会读取 SkyLeap 的数据。"
                             + "\n\n游戏页到顶后下拉，圆环变亮时松手刷新。左右滑动底栏可切换五个快捷位置，长按可自定义。"
                             + "\n\n本应用采用 OkHttp、Okio 和 Kotlin 标准库。许可见 APK 内 assets 目录。")
@@ -628,7 +638,19 @@ public final class MainActivity extends Activity {
         for (BrowserTab tab : tabs) tab.web.onResume();
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        if (caching()) STORAGE.execute(cache.images.resume(cache));
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level == TRIM_MEMORY_UI_HIDDEN) cache.images.reset(true,false);
+        else if (level >= TRIM_MEMORY_RUNNING_LOW) cache.images.clear();
+    }
+
     @Override protected void onStop() {
+        cache.images.reset(true,false);
         super.onStop();
         STORAGE.execute(() -> CookieManager.getInstance().flush());
     }
